@@ -58,6 +58,16 @@ identical bytes. Runs in well under the 2-second cap.
 Usage:
     python3 main.py                 # reads /input/*.in, writes /output/*.out
     python3 main.py in.json out.json
+    python3 main.py --self-test [in.json ...]
+        # rank each input twice, require byte-identical output, and
+        # sanity-check every shortlist; exit 0 only when all pass.
+        # With no paths it checks /input/*.in.
+
+Snapshots are treated as untrusted input: a missing or malformed
+field never crashes the run. Daily visits that are not finite
+numbers >= 0 are dropped, games with unusable fields are skipped,
+and a snapshot that cannot be read at all ranks as an empty list.
+On the clean practice snapshots none of this changes any output.
 """
 
 import json
@@ -87,6 +97,40 @@ NORMAL_DRIFT = 0.98
 VIRAL_DRIFT = 1.2
 
 
+def _clean_daily(raw):
+    """Daily visits as a list of finite, non-negative floats.
+
+    A snapshot field can be missing, null, a stray string, or a
+    negative placeholder instead of the 14 clean day counts the
+    practice snapshots carry. Anything that is not a finite number
+    >= 0 is dropped rather than crashing the whole run; a game left
+    with no usable days at all is skipped by the caller.
+    """
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out = []
+    for v in raw:
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0:
+            out.append(float(v))
+    return out
+
+
+def _number(value, default=None):
+    """value as a finite float, or default when it is not a number.
+
+    Booleans, strings, nulls, NaN and infinities all fall through to
+    the default, so a malformed visits/favorites/age field can never
+    raise a TypeError in a comparison downstream.
+    """
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return float(value)
+    return default
+
+
 def log_slope(seg):
     """Log-linear slope (per day) of the nonzero entries of seg."""
     pts = [(i, math.log(v)) for i, v in enumerate(seg) if v > 0]
@@ -102,7 +146,7 @@ def log_slope(seg):
 
 
 def game_features(game):
-    daily = game.get("daily_visits") or []
+    daily = _clean_daily(game.get("daily_visits"))
     if not daily:
         return None
     last3 = sum(daily[-3:]) / 3.0
@@ -113,10 +157,10 @@ def game_features(game):
     shrink = min(nz, 7) / 7.0
     slope7 = log_slope(daily[-7:]) * shrink
     slope14 = log_slope(daily) * shrink
-    visits = game.get("visits", 0)
-    age = max(game.get("days_since_release", 1), 1)
-    fav = game.get("favorites", 0) / visits if visits > 0 else 0.0
-    sess = game.get("avg_session_min", 0) or 0
+    visits = _number(game.get("visits"), 0.0)
+    age = max(_number(game.get("days_since_release"), 1.0), 1.0)
+    fav = _number(game.get("favorites"), 0.0) / visits if visits > 0 else 0.0
+    sess = _number(game.get("avg_session_min"), 0.0)
     # Recent level against the game's own baseline: 0 when the median
     # is 0 (a brand-new game has no baseline to compare against).
     last3_med = math.log(last3 / med) if last3 > 0 and med > 0 else 0.0
@@ -146,7 +190,9 @@ def platform_drift(games):
     """Median recent-3-days / first-3-days daily visits across games."""
     ratios = []
     for game in games:
-        daily = game.get("daily_visits") or []
+        if not isinstance(game, dict):
+            continue
+        daily = _clean_daily(game.get("daily_visits"))
         if len(daily) < 3:
             continue
         first = sum(daily[:3]) / 3.0
@@ -159,7 +205,11 @@ def platform_drift(games):
 
 
 def rank(snapshot):
-    games = snapshot.get("games") or []
+    if not isinstance(snapshot, dict):
+        return []
+    games = snapshot.get("games")
+    if not isinstance(games, list):
+        return []
     drift = platform_drift(games)
     if drift < EMPTY_DRIFT:
         return []
@@ -171,8 +221,13 @@ def rank(snapshot):
         cap = 2
     scored = []
     for game in games:
-        visits = game.get("visits")
+        if not isinstance(game, dict):
+            continue
+        visits = _number(game.get("visits"))
         if visits is None or visits >= MAX_VISITS:
+            continue
+        gid = game.get("id")
+        if gid is None:
             continue
         gap = TARGET - visits
         if gap <= 0:
@@ -193,14 +248,19 @@ def rank(snapshot):
         # deviation; the steady growers underneath rank ahead.
         if feats[3] <= 0:
             z -= 1.0
-        scored.append((-z, str(game["id"]), z))
+        scored.append((-z, str(gid), z))
     scored.sort()
     return [gid for _, gid, z in scored if z >= Z_THRESHOLD][:cap]
 
 
 def run(in_path, out_path):
-    with open(in_path, "r", encoding="utf-8") as fh:
-        snapshot = json.load(fh)
+    try:
+        with open(in_path, "r", encoding="utf-8") as fh:
+            snapshot = json.load(fh)
+    except (OSError, ValueError):
+        # An unreadable or malformed snapshot still gets a valid
+        # (empty) answer file instead of a crash with no output.
+        snapshot = {}
     ranked = rank(snapshot)
     parent = os.path.dirname(out_path)
     if parent:
@@ -209,7 +269,81 @@ def run(in_path, out_path):
         fh.write(json.dumps({"ranked": ranked}) + "\n")
 
 
+def _check_shortlist(snapshot, ranked):
+    """Sanity problems in one shortlist; empty means it is clean.
+
+    Checks the shape the kit checker enforces (at most 10 picks,
+    no repeats, every pick an eligible game of this snapshot) so a
+    bug shows up here first instead of as a rejected case.
+    """
+    problems = []
+    if len(ranked) > 10:
+        problems.append(f"{len(ranked)} picks, at most 10")
+    if len(set(ranked)) != len(ranked):
+        problems.append("repeated id")
+    games = snapshot.get("games") if isinstance(snapshot, dict) else None
+    eligible = set()
+    if isinstance(games, list):
+        for game in games:
+            if not isinstance(game, dict):
+                continue
+            visits = _number(game.get("visits"))
+            gid = game.get("id")
+            if visits is not None and visits < MAX_VISITS and gid is not None:
+                eligible.add(str(gid))
+    for gid in ranked:
+        if gid not in eligible:
+            problems.append(f"{gid} is not an eligible game")
+    return problems
+
+
+def self_test(argv):
+    """--self-test: rank each input twice and check the results.
+
+    For every input (explicit paths, else /input/*.in) the program
+    ranks the snapshot twice and requires byte-identical output,
+    then sanity-checks the shortlist. One line per case plus a
+    summary; returns 0 only when every case passes.
+    """
+    inputs = [a for a in argv[1:] if a != "--self-test"]
+    if not inputs:
+        in_dir = "/input"
+        inputs = sorted(
+            os.path.join(in_dir, f)
+            for f in os.listdir(in_dir)
+            if f.endswith(".in")
+        ) if os.path.isdir(in_dir) else []
+    if not inputs:
+        sys.stderr.write("self-test: no input found\n")
+        return 1
+    failures = 0
+    for in_path in inputs:
+        try:
+            with open(in_path, "r", encoding="utf-8") as fh:
+                snapshot = json.load(fh)
+        except (OSError, ValueError) as exc:
+            print(f"{in_path}: FAIL: unreadable input ({exc})")
+            failures += 1
+            continue
+        first = json.dumps({"ranked": rank(snapshot)}) + "\n"
+        second = json.dumps({"ranked": rank(snapshot)}) + "\n"
+        problems = []
+        if first != second:
+            problems.append("not deterministic: two runs differ")
+        problems.extend(_check_shortlist(snapshot, json.loads(first)["ranked"]))
+        if problems:
+            print(f"{in_path}: FAIL: {'; '.join(problems)}")
+            failures += 1
+        else:
+            print(f"{in_path}: ok "
+                  f"({len(json.loads(first)['ranked'])} picks, deterministic)")
+    print(f"self-test: {len(inputs) - failures}/{len(inputs)} cases ok")
+    return 1 if failures else 0
+
+
 def main(argv):
+    if "--self-test" in argv:
+        return self_test(argv)
     if len(argv) >= 3:
         run(argv[1], argv[2])
         return 0

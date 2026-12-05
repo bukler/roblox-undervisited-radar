@@ -55,7 +55,15 @@ score the held-out one) also passes 12 of 12, mean 0.72.
 ```sh
 python3 main.py                 # reads /input/*.in, writes /output/*.out
 python3 main.py in.json out.json
+python3 main.py --self-test [in.json ...]   # rank each input twice,
+    # require byte-identical output, and sanity-check every shortlist
 ```
+
+Snapshots are treated as untrusted input: a missing or malformed
+field never crashes the run — bad daily-visit entries are dropped,
+games with unusable fields are skipped, and an unreadable snapshot
+ranks as an empty list. On the clean practice snapshots none of
+this changes any output.
 
 Two runs produce identical bytes, and each case runs in about
 0.05 s, well inside the 2-second cap.
