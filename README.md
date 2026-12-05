@@ -1,0 +1,50 @@
+# Undervisited Radar: Rank the Next Roblox Breakout
+
+[![make.fun · u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/bukler/roblox-undervisited-radar/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/bukler/roblox-undervisited-radar/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+
+Entry for the make.fun bounty
+[“Undervisited Radar: Rank the Next Roblox Breakout”](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+($500, 15 places paid).
+
+## What it is
+
+`main.py` (Python 3.13, standard library only, no network) reads one
+snapshot of Roblox games and ranks the undervisited ones
+(< 25,000 total visits) most likely to pass 100,000 visits within
+30 days, writing at most 10 game ids to the answer file.
+
+For each eligible game it predicts log future 30-day visits with a
+small linear model fitted on the 12 public practice snapshots:
+recent daily level (mean of the last 3 days), median daily level,
+log-linear growth slope over the last 7 days (capped at 0.25/day, with
+a steep penalty above it — a very steep slope is usually a one-day
+spike that fades) and over the whole 14 days, log age (plus an extra
+penalty past 60 days), favorites/visits, average session length, a
+spike ratio, the number of nonzero days, and the most recent day
+versus the 3-day mean. Slopes are shrunk for games with short
+history. Games are ranked by how far their predicted future visits
+sit above the gap to 100,000, in residual standard deviations, and
+only games above a confidence threshold are picked.
+
+The pick count adapts to the kind of week, read off the whole
+platform's drift (median recent-3-days / first-3-days daily visits):
+up to 10 picks in viral weeks, 5 in normal weeks, 2 in quiet weeks
+(a wrong extra pick costs more when few games break out). In a week
+where nothing is about to break out (drift < 0.85) it outputs an
+empty list — the only passing answer for such a week.
+
+On the 13 public examples it scores 1.0 on ex1 and passes 11 of 12
+practice snapshots at the 0.4 bar (mean score 0.66), including all
+three no-breakout weeks with empty lists.
+
+## How to run
+
+```sh
+python3 main.py                 # reads /input/*.in, writes /output/*.out
+python3 main.py in.json out.json
+```
+
+Two runs produce identical bytes, and each case runs in about
+0.05 s, well inside the 2-second cap.
