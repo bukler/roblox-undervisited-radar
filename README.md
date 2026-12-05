@@ -35,9 +35,20 @@ up to 10 picks in viral weeks, 5 in normal weeks, 2 in quiet weeks
 where nothing is about to break out (drift < 0.85) it outputs an
 empty list — the only passing answer for such a week.
 
-On the 13 public examples it scores 1.0 on ex1 and passes 11 of 12
-practice snapshots at the 0.4 bar (mean score 0.66), including all
-three no-breakout weeks with empty lists.
+Two ranking guards keep level alone from winning a pick. A game
+whose 7-day slope is flat or falling is demoted by one standard
+deviation: without recent growth, a high daily level does not break
+a game out, and in practice the flat high-level game and the
+two-day wonder both ranked top on level alone and both faded. And
+in a quiet week (only 2 picks) a game needs a full week of history
+(at least 7 nonzero days): a 2-4-day launch ramp is not enough
+evidence when one wrong pick costs that much.
+
+On the 13 public examples it scores 1.0 on ex1 and passes all 12
+practice snapshots at the 0.4 bar (mean score 0.72, 73.55 of 100
+dev points), including all three no-breakout weeks with empty
+lists. Leave-one-out cross-validation (refit on 11 snapshots,
+score the held-out one) also passes 12 of 12, mean 0.72.
 
 ## How to run
 

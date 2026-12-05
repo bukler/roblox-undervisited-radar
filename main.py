@@ -31,6 +31,18 @@ besides the snapshot itself):
   visits)) / residual_sd: how many standard deviations the predicted
   future visits sit above the gap to 100,000. Games are ranked by z.
 * Only games with z >= -1.6 are picked at all.
+* A game whose 7-day slope is flat or falling is demoted by one
+  standard deviation: level alone, without recent growth, does not
+  break a game out. In practice the flat high-level game and the
+  two-day wonder both ranked top on level alone and both faded
+  within the 30 days, while the steady growers underneath them
+  broke out; the demotion puts the growers first.
+* In a quiet week (only 2 picks) a game needs a full week of
+  history (at least 7 nonzero days) to be picked at all: with so
+  few breakouts, a 2-4-day launch ramp is not enough evidence, and
+  the one wrong extra pick costs more than a missed long shot. A
+  4-day-old game whose rank rested on its launch-ramp slope cost
+  the top slot in a quiet practice week; the guard restores it.
 * The number of picks adapts to the kind of week, read off the whole
   platform's drift (median across games of recent-3-days /
   first-3-days daily visits): viral weeks (drift >= 1.2) get up to 10
@@ -168,8 +180,19 @@ def rank(snapshot):
         feats = game_features(game)
         if feats is None:
             continue
+        # Quiet week, only 2 picks: require a full week of history.
+        # A launch ramp of 2-4 days is not enough evidence when one
+        # wrong pick costs this much. (feats[11] is nonzero_days.)
+        if cap == 2 and feats[11] < 7:
+            continue
         pred = sum(b * x for b, x in zip(BETA, feats))
         z = (pred - math.log(gap)) / RESID_SD
+        # Stalled: flat or falling over the last 7 days (feats[3] is
+        # the capped 7-day slope). Level without recent growth does
+        # not break a game out, so demote it a full standard
+        # deviation; the steady growers underneath rank ahead.
+        if feats[3] <= 0:
+            z -= 1.0
         scored.append((-z, str(game["id"]), z))
     scored.sort()
     return [gid for _, gid, z in scored if z >= Z_THRESHOLD][:cap]
