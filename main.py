@@ -19,8 +19,13 @@ besides the snapshot itself):
   slope is usually a one-day spike that fades), the slope over the
   whole 14 days, log age, an extra penalty for games older than 60
   days, favorites/visits, average session length, a spike ratio
-  (max day vs recent level), the number of nonzero days, and the most
-  recent day vs the 3-day mean (end-of-window momentum). Slopes are
+  (max day vs recent level), the number of nonzero days, the most
+  recent day vs the 3-day mean (end-of-window momentum), and the log
+  of the last-3-days mean over the 14-day median -- a game already
+  running hot against its own baseline is more likely to be mid-rise
+  than one still at its usual level -- plus that same ratio times the
+  capped 7-day slope, so a hot game that is still accelerating counts
+  more than one whose level jumped once and stalled. Slopes are
   shrunk for games with short history (fewer than 7 nonzero days).
 * The score is z = (predicted log future visits - log(100,000 -
   visits)) / residual_sd: how many standard deviations the predicted
@@ -53,13 +58,14 @@ import sys
 #   [1, log(last3+1), log(median+1), min(slope7_eff, 0.25),
 #    max(0, slope7_eff - 0.25), slope14_eff, log(age),
 #    max(0, log(age/60)), favorites/visits, avg_session_min/10,
-#    log(max_day/last3), nonzero_days, log(last_day/last3)]
+#    log(max_day/last3), nonzero_days, log(last_day/last3),
+#    log(last3/median), log(last3/median) * min(slope7_eff, 0.25)]
 BETA = [
-    4.526316, 0.829209, 0.114066, -1.788548, -8.409779, 6.535644,
-    -0.149989, 0.035794, 2.249209, 0.084924, -0.595271, -0.021052,
-    0.819289,
+    4.361187, 0.861208, 0.124837, -0.878205, -5.439222, 9.029137,
+    -0.058303, -0.069738, 2.087468, 0.088055, -0.496844, -0.047624,
+    0.788807, -0.748523, 0.589307,
 ]
-RESID_SD = 0.65558
+RESID_SD = 0.641206
 
 TARGET = 100000
 MAX_VISITS = 25000
@@ -99,6 +105,12 @@ def game_features(game):
     age = max(game.get("days_since_release", 1), 1)
     fav = game.get("favorites", 0) / visits if visits > 0 else 0.0
     sess = game.get("avg_session_min", 0) or 0
+    # Recent level against the game's own baseline: 0 when the median
+    # is 0 (a brand-new game has no baseline to compare against).
+    last3_med = math.log(last3 / med) if last3 > 0 and med > 0 else 0.0
+    # The same ratio times the capped 7-day slope: hot and still
+    # accelerating counts more than hot and stalled.
+    inter_rise = last3_med * min(slope7, 0.25)
     return [
         1.0,
         math.log(last3 + 1),
@@ -113,6 +125,8 @@ def game_features(game):
         math.log(mx / last3) if last3 > 0 else 0.0,
         float(nz),
         math.log(max(last1, 1) / last3) if last3 > 0 else 0.0,
+        last3_med,
+        inter_rise,
     ]
 
 
